@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#151a25" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="description" content="DST Studio — Reduce embroidery stitches safely (0-30%) and preview Tajima .DST files on mobile and desktop." />
+  <title>DST Studio — Stitch Reducer &amp; Previewer</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="./icons/icon-192.png" alt="DST Studio" class="brand-icon" />
+        <div>
+          <h1>DST Studio</h1>
+          <p class="subtitle">Embroidery Stitch Reducer &amp; Viewer</p>
+        </div>
+      </div>
+      <button id="installAppBtn" class="btn-install" type="button" title="Install as App">
+        <span class="install-icon">&#8681;</span>
+        <span>Install App</span>
+      </button>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs" role="tablist" aria-label="DST Tools">
+      <button id="tabReducer" class="tab-btn active" type="button" role="tab" aria-selected="true">
+        Stitch Reducer
+      </button>
+      <button id="tabPreview" class="tab-btn" type="button" role="tab" aria-selected="false">
+        DST Preview Opener
+      </button>
+    </nav>
+
+    <main class="main-content">
+      <!-- ==================== TAB 1: STITCH REDUCER ==================== -->
+      <section id="panelReducer" class="tab-panel active" role="tabpanel">
+        <!-- Upload Card -->
+        <div id="dropZone" class="upload-card" tabindex="0" role="button" aria-label="Upload DST file">
+          <input id="dstFileInput" type="file" accept=".dst,.DST" hidden />
+          <div class="upload-icon">&#129697;</div>
+          <div class="upload-text">
+            <strong id="uploadTitle">Tap to choose a .DST file</strong>
+            <span id="uploadSub">Tajima .DST • Works 100% offline on your phone</span>
+          </div>
+          <span class="btn-choose">Browse</span>
+        </div>
+
+        <!-- Loaded File Summary -->
+        <div id="fileStatsCard" class="card hidden">
+          <div class="card-head">
+            <div>
+              <span class="badge">Loaded File</span>
+              <h2 id="fileNameDisplay" class="file-name">—</h2>
+            </div>
+            <button id="openInPreviewBtn" class="btn-ghost-sm" type="button">Preview &#8599;</button>
+          </div>
+          <div class="metrics-grid">
+            <div class="metric">
+              <span class="metric-label">Stitches</span>
+              <strong id="origStitchesVal" class="metric-val">—</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Size (mm)</span>
+              <strong id="origSizeMmVal" class="metric-val">—</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Size (in)</span>
+              <strong id="origSizeInVal" class="metric-val">—</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Colors / Stops</span>
+              <strong id="origColorsVal" class="metric-val">—</strong>
+            </div>
+          </div>
+        </div>
+
+        <!-- Reduction Slider Card -->
+        <div class="card">
+          <div class="slider-header">
+            <div>
+              <h2>Stitch Reduction %</h2>
+              <p class="hint">Smart spacing &amp; straight-stitch merge (keeps borders, colors &amp; sequin stops safe)</p>
+            </div>
+            <div class="pct-pill">
+              <span id="pctDisplay">10</span>%
+            </div>
+          </div>
+
+          <div class="slider-wrap">
+            <input
+              id="reduceSlider"
+              type="range"
+              min="0"
+              max="30"
+              step="1"
+              value="10"
+              aria-label="Stitch reduction percentage"
+            />
+            <div class="slider-ticks">
+              <span>0%</span>
+              <span>10% (Default)</span>
+              <span>20%</span>
+              <span>30% Max</span>
+            </div>
+          </div>
+
+          <div class="preset-row" aria-label="Quick presets">
+            <button class="preset-btn" data-pct="5" type="button">5%</button>
+            <button class="preset-btn active" data-pct="10" type="button">10%</button>
+            <button class="preset-btn" data-pct="15" type="button">15%</button>
+            <button class="preset-btn" data-pct="20" type="button">20%</button>
+            <button class="preset-btn" data-pct="25" type="button">25%</button>
+            <button class="preset-btn" data-pct="30" type="button">30%</button>
+          </div>
+
+          <div id="estimateBar" class="estimate-bar hidden">
+            <span>Estimated output:</span>
+            <strong id="estStitchesText">—</strong>
+          </div>
+
+          <button id="generateBtn" class="btn-primary" type="button" disabled>
+            Generate Reduced .DST
+          </button>
+        </div>
+
+        <!-- Result & Download Card -->
+        <div id="resultCard" class="card result-card hidden">
+          <div class="result-head">
+            <span class="badge badge-success">Ready for Machine</span>
+            <span id="achievedBadge" class="saved-pill">—</span>
+          </div>
+
+          <div class="compare-row">
+            <div class="compare-box">
+              <span class="compare-label">Original</span>
+              <strong id="resOrigStitches" class="compare-num">—</strong>
+            </div>
+            <div class="compare-arrow">&#8594;</div>
+            <div class="compare-box highlight">
+              <span class="compare-label">Reduced</span>
+              <strong id="resNewStitches" class="compare-num">—</strong>
+            </div>
+          </div>
+
+          <div class="metrics-grid compact">
+            <div class="metric">
+              <span class="metric-label">Stitches Saved</span>
+              <strong id="resSavedVal" class="metric-val success-text">—</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Max Stitch</span>
+              <strong id="resMaxLenVal" class="metric-val">—</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Colors / Sequin</span>
+              <strong id="resStopsVal" class="metric-val">—</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Size Check</span>
+              <strong id="resSizeCheckVal" class="metric-val">—</strong>
+            </div>
+          </div>
+
+          <div class="action-stack">
+            <button id="downloadBtn" class="btn-download" type="button">
+              &#11015; Download Reduced .DST
+            </button>
+            <button id="comparePreviewBtn" class="btn-secondary" type="button">
+              Compare in Preview Opener
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: DST PREVIEW OPENER ==================== -->
+      <section id="panelPreview" class="tab-panel" role="tabpanel">
+        <div class="preview-toolbar card">
+          <div class="preview-top-actions">
+            <label class="btn-open-preview" for="previewFileInput">
+              &#128194; Open Any .DST
+              <input id="previewFileInput" type="file" accept=".dst,.DST" hidden />
+            </label>
+
+            <div id="viewModeSwitch" class="segmented hidden" role="group" aria-label="View Original or Reduced">
+              <button id="viewOrigBtn" class="seg-btn" type="button">Original</button>
+              <button id="viewReducedBtn" class="seg-btn active" type="button">Reduced</button>
+            </div>
+
+            <button id="exportPngBtn" class="btn-ghost-sm" type="button" disabled>Save PNG</button>
+          </div>
+
+          <div class="preview-controls">
+            <div class="cloth-swatches" aria-label="Cloth background color">
+              <span class="ctrl-label">Cloth:</span>
+              <button class="swatch active" data-bg="#12151e" style="background:#12151e" title="Dark Studio" type="button"></button>
+              <button class="swatch" data-bg="#7f1318" style="background:#7f1318" title="Saree Red" type="button"></button>
+              <button class="swatch" data-bg="#172b52" style="background:#172b52" title="Royal Blue" type="button"></button>
+              <button class="swatch" data-bg="#193b2d" style="background:#193b2d" title="Emerald" type="button"></button>
+              <button class="swatch" data-bg="#f4efe4" style="background:#f4efe4" title="Cream Silk" type="button"></button>
+            </div>
+
+            <div class="toggle-group">
+              <label class="toggle-pill">
+                <input id="toggleJumps" type="checkbox" />
+                <span>Jumps</span>
+              </label>
+              <label class="toggle-pill">
+                <input id="toggleNodes" type="checkbox" />
+                <span>Needle Dots</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- Canvas Viewport -->
+        <div class="canvas-card">
+          <div id="canvasEmpty" class="canvas-empty">
+            <div class="empty-icon">&#128065;</div>
+            <p>Open any <strong>.DST</strong> file to preview stitches, zoom in on details, and check size &amp; stitch counts.</p>
+            <label class="btn-primary-inline" for="previewFileInput">Choose .DST File</label>
+          </div>
+          <canvas id="dstCanvas"></canvas>
+
+          <div id="zoomControls" class="zoom-controls hidden">
+            <button id="zoomInBtn" type="button" aria-label="Zoom in">+</button>
+            <button id="zoomFitBtn" type="button" aria-label="Fit design">Fit</button>
+            <button id="zoomOutBtn" type="button" aria-label="Zoom out">&#8722;</button>
+          </div>
+        </div>
+
+        <!-- Preview Metadata -->
+        <div id="previewMetaCard" class="card hidden">
+          <div class="card-head">
+            <h3 id="previewTitle" class="file-name">—</h3>
+            <span id="previewBadge" class="badge">—</span>
+          </div>
+          <div class="metrics-grid">
+            <div class="metric">
+              <span class="metric-label">Stitches</span>
+              <strong id="pvStitches" class="metric-val">—</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Size (mm)</span>
+              <strong id="pvSizeMm" class="metric-val">—</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Size (in)</span>
+              <strong id="pvSizeIn" class="metric-val">—</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Jumps / Colors</span>
+              <strong id="pvJumpsColors" class="metric-val">—</strong>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>100% Client-Side • Your .DST designs never leave your device</span>
+    </footer>
+  </div>
+
+  <!-- iOS / Manual Install Modal -->
+  <div id="installModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="installModalTitle">
+    <div class="modal-card">
+      <h3 id="installModalTitle">Install DST Studio as App</h3>
+      <p id="installModalText">
+        To install on iPhone/iPad Safari: tap the <strong>Share</strong> button at the bottom of your browser, then choose <strong>Add to Home Screen</strong>.
+      </p>
+      <p class="hint">On Android Chrome, tap the browser menu (&#8942;) and tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</p>
+      <button id="closeInstallModal" class="btn-primary" type="button">Got it</button>
+    </div>
+  </div>
+
+  <script src="./dst-engine.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
