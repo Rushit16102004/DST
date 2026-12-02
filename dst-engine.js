@@ -321,15 +321,16 @@
 
     let dropped = 0;
 
-    // Pass 1: Collinear & tiny stitch merge (zero visible shape change)
+    // Pass 1: Collinear & near-duplicate merge (zero visible shape change, never cuts corners!)
     function runCollinearPass(maxSegUnits, maxDevUnits, minCos) {
       for (const blk of blocks) {
         if (dropped >= targetDrop) break;
-        if (blk.type !== 'RUN' || blk.pts.length < 7) continue;
+        if (blk.type !== 'RUN' || blk.pts.length < 9) continue;
         const pts = blk.pts;
-        const kept = [pts[0], pts[1]]; // preserve first 2 lock stitches
-        let i = 2;
-        while (i < pts.length - 2) {
+        // Preserve first 3 tie-in lock stitches
+        const kept = [pts[0], pts[1], pts[2]];
+        let i = 3;
+        while (i < pts.length - 3) {
           if (dropped >= targetDrop) {
             kept.push(pts[i++]);
             continue;
@@ -343,7 +344,8 @@
           const dBC = Math.hypot(c.x - b.x, c.y - b.y);
 
           if (dAC <= maxSegUnits) {
-            if (dAB < 5.5 || dBC < 5.5) {
+            // Only drop exact/near-duplicate points (<0.15mm) unconditionally
+            if (dAB < 1.5 || dBC < 1.5) {
               dropped++;
               i++;
               continue;
@@ -363,7 +365,7 @@
           kept.push(b);
           i++;
         }
-        // Preserve last 2 lock stitches
+        // Preserve last 3 tie-off lock stitches
         while (i < pts.length) kept.push(pts[i++]);
         blk.pts = kept;
       }
@@ -371,23 +373,20 @@
 
     runCollinearPass(58, 2.5, 0.94);
 
-    // Pass 2: Satin zig-zag pair widening & tatami 2-row pair skipping
+    // Pass 2: True Satin zig-zag pair widening (verifies opposite edges are parallel & close!)
     if (dropped < targetDrop) {
-      // Determine stride so reduction spreads evenly across the whole design!
-      const remainingToDrop = targetDrop - dropped;
-      // First count candidate zig-zag cycles and tatami row-pairs
       const satinStride = pct >= 22 ? 3 : pct >= 14 ? 4 : 6;
 
       for (const blk of blocks) {
         if (dropped >= targetDrop) break;
-        if (blk.type !== 'RUN' || blk.pts.length < 10) continue;
+        if (blk.type !== 'RUN' || blk.pts.length < 12) continue;
 
         const pts = blk.pts;
-        const kept = [pts[0], pts[1]];
+        const kept = [pts[0], pts[1], pts[2]];
         let cycle = 0;
-        let i = 2;
+        let i = 3;
 
-        while (i < pts.length - 4) {
+        while (i < pts.length - 5) {
           if (dropped >= targetDrop) {
             kept.push(pts[i++]);
             continue;
@@ -409,13 +408,14 @@
           if (l01 >= 10 && l12 >= 10 && l23 >= 10) {
             const dot1 = (v01x * v12x + v01y * v12y) / (l01 * l12);
             const dot2 = (v12x * v23x + v12y * v23y) / (l12 * l23);
+            const d02 = Math.hypot(p2.x - p0.x, p2.y - p0.y); // same-side step
+            const d13 = Math.hypot(p3.x - p1.x, p3.y - p1.y); // opposite-side step
             const d03 = Math.hypot(p3.x - p0.x, p3.y - p0.y);
 
-            // Alternating zig-zag satin column: sharp reversals & safe bridge distance <= 6.8 mm
-            if (dot1 < -0.45 && dot2 < -0.45 && d03 <= 68) {
+            // True satin zig-zag: sharp reversals + consecutive points on each edge <= 2.2 mm
+            if (dot1 < -0.50 && dot2 < -0.50 && d02 <= 22 && d13 <= 22 && d03 <= 65) {
               cycle++;
               if (cycle % satinStride === 0) {
-                // Skip full (p1, p2) pair so p0 -> p3 stays across width with clean borders
                 dropped += 2;
                 i += 2;
                 continue;
@@ -432,17 +432,16 @@
       }
     }
 
-    // Pass 2B: Multi-stitch tatami 2-row back-and-forth pass skipping (if still below target)
+    // Pass 2B: Multi-stitch tatami 2-row back-and-forth pass skipping
     if (dropped < targetDrop) {
       const rowStride = pct >= 22 ? 3 : pct >= 12 ? 4 : 6;
       for (const blk of blocks) {
         if (dropped >= targetDrop) break;
-        if (blk.type !== 'RUN' || blk.pts.length < 18) continue;
+        if (blk.type !== 'RUN' || blk.pts.length < 20) continue;
 
         const pts = blk.pts;
-        // Identify reversal turns where direction flips > 125 deg
-        const rowStarts = [2];
-        for (let i = 3; i < pts.length - 3; i++) {
+        const rowStarts = [3];
+        for (let i = 4; i < pts.length - 4; i++) {
           const ax = pts[i].x - pts[i - 1].x, ay = pts[i].y - pts[i - 1].y;
           const bx = pts[i + 1].x - pts[i].x, by = pts[i + 1].y - pts[i].y;
           const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
@@ -453,7 +452,7 @@
             }
           }
         }
-        rowStarts.push(pts.length - 2);
+        rowStarts.push(pts.length - 3);
 
         if (rowStarts.length < 6) continue;
 
@@ -467,7 +466,6 @@
           if (lenA < 3 || lenA > 24) continue;
           const prevPt = pts[sA - 1];
           const nextPt = pts[sB];
-          // Only drop a 2-row pair when the border jump between Row r-1 end and Row r+2 start is <= 2.2 mm!
           if (Math.hypot(nextPt.x - prevPt.x, nextPt.y - prevPt.y) <= 22) {
             pairCount++;
             if (pairCount % rowStride === 0) {
@@ -491,22 +489,22 @@
       }
     }
 
-    // Pass 3: Slightly broader running-stitch merge if still short of target
+    // Pass 3: Slightly broader running-stitch merge (still preserves corners!)
     if (dropped < targetDrop) {
-      runCollinearPass(65, 4.5, 0.86);
+      runCollinearPass(65, 3.8, 0.86);
     }
 
-    // Pass 4: Uniform fine-spacing trim on dense curves (>10% remaining gap only)
+    // Pass 4: Gentle curve thinning (only if still below target, still protects corners!)
     if (dropped < targetDrop) {
       const ratioNeeded = Math.max(2, Math.floor((origStitches - dropped) / Math.max(1, targetDrop - dropped)));
       for (const blk of blocks) {
         if (dropped >= targetDrop) break;
-        if (blk.type !== 'RUN' || blk.pts.length < 8) continue;
+        if (blk.type !== 'RUN' || blk.pts.length < 10) continue;
         const pts = blk.pts;
-        const kept = [pts[0], pts[1]];
+        const kept = [pts[0], pts[1], pts[2]];
         let step = 0;
-        let i = 2;
-        while (i < pts.length - 2) {
+        let i = 3;
+        while (i < pts.length - 3) {
           if (dropped >= targetDrop) {
             kept.push(pts[i++]);
             continue;
@@ -515,10 +513,13 @@
           const b = pts[i];
           const c = pts[i + 1];
           const dAC = Math.hypot(c.x - a.x, c.y - a.y);
+          const dAB = Math.hypot(b.x - a.x, b.y - a.y);
+          const dBC = Math.hypot(c.x - b.x, c.y - b.y);
           step++;
-          if (step % ratioNeeded === 0 && dAC <= 62) {
+          if (step % ratioNeeded === 0 && dAC <= 62 && dAB > 0 && dBC > 0) {
+            const dot = ((b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y)) / (dAB * dBC);
             const dev = pointToSegDist(b.x, b.y, a.x, a.y, c.x, c.y);
-            if (dev <= 8.0) {
+            if (dot >= 0.78 && dev <= 4.0) {
               dropped++;
               i++;
               continue;
