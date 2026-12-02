@@ -73,7 +73,7 @@ const orig = buildSyntheticDesign();
 const origRuns = getRunLengths(orig);
 const results = [];
 
-for (const pct of [0, 10, 20, 30]) {
+for (const pct of [0, 7, 10, 20]) {
   let passed = true;
   let note = 'OK';
   let achieved = 0;

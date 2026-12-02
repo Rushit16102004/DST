@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dst-studio-v6';
+const CACHE_NAME = 'dst-studio-v7';
 const ASSETS = [
   './',
   './index.html',

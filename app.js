@@ -10,7 +10,7 @@
     reducedBytes: null,
     reducedParsed: null,
     removedStitches: [],
-    reducedPct: 10,
+    reducedPct: 7,
     previewParsed: null,
     previewSource: 'original',
     previewTitle: '',
@@ -202,7 +202,8 @@
   });
 
   function setSliderPct(val) {
-    const pct = Math.max(0, Math.min(30, parseInt(val, 10) || 0));
+    const parsedPct = parseInt(val, 10);
+    const pct = Math.max(0, Math.min(20, Number.isNaN(parsedPct) ? 7 : parsedPct));
     state.reducedPct = pct;
     reduceSlider.value = String(pct);
     pctDisplay.textContent = String(pct);

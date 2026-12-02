@@ -315,7 +315,8 @@
   }
 
   function reduceDst(parsed, targetPercent) {
-    const pct = Math.max(0, Math.min(30, Number(targetPercent) || 0));
+    const rawPct = targetPercent === undefined || targetPercent === null ? 7 : Number(targetPercent);
+    const pct = Math.max(0, Math.min(20, Number.isFinite(rawPct) ? rawPct : 7));
     if (pct <= 0) {
       const rawBytes = encodeDst(parsed.records, parsed.label);
       return { bytes: rawBytes, parsed: decodeDst(rawBytes), achievedPct: 0, removedStitches: [] };

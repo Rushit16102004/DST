@@ -1,7 +1,7 @@
 {
   "name": "DST Studio — Stitch Reducer & Previewer",
   "short_name": "DST Studio",
-  "description": "Reduce stitches safely (0-30%) and preview Tajima .DST embroidery files directly on mobile or desktop.",
+  "description": "Reduce stitches safely (0-20%) and preview Tajima .DST embroidery files directly on mobile or desktop.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
