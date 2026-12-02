@@ -236,8 +236,8 @@
       }
     }
 
-    // END record
-    body.push(0x00, 0x00, 0xf3);
+    // END record + DOS/Tajima EOF byte (0x1A) matching factory .DST files
+    body.push(0x00, 0x00, 0xf3, 0x1a);
     totalCount++;
 
     const safeLabel = (label || 'DESIGN')
