@@ -291,14 +291,14 @@
     if (pct <= 0) {
       const rawBytes = encodeDst(parsed.records, parsed.label);
       const outParsed = decodeDst(rawBytes);
-      return { bytes: rawBytes, parsed: outParsed, achievedPct: 0 };
+      return { bytes: rawBytes, parsed: outParsed, achievedPct: 0, removedStitches: [] };
     }
 
     const origStitches = parsed.stats.stitches;
     const targetDrop = Math.round((origStitches * pct) / 100);
     if (targetDrop <= 0) {
       const rawBytes = encodeDst(parsed.records, parsed.label);
-      return { bytes: rawBytes, parsed: decodeDst(rawBytes), achievedPct: 0 };
+      return { bytes: rawBytes, parsed: decodeDst(rawBytes), achievedPct: 0, removedStitches: [] };
     }
 
     // Break records into continuous STITCH runs separated by non-STITCH commands
@@ -320,9 +320,10 @@
     }
 
     let dropped = 0;
+    const removedStitches = [];
 
     // Pass 1: Collinear & near-duplicate merge (zero visible shape change, never cuts corners!)
-    function runCollinearPass(maxSegUnits, maxDevUnits, minCos) {
+    function runCollinearPass(maxSegUnits, maxDevUnits, minCos, passName) {
       for (const blk of blocks) {
         if (dropped >= targetDrop) break;
         if (blk.type !== 'RUN' || blk.pts.length < 9) continue;
@@ -344,8 +345,8 @@
           const dBC = Math.hypot(c.x - b.x, c.y - b.y);
 
           if (dAC <= maxSegUnits) {
-            // Only drop exact/near-duplicate points (<0.15mm) unconditionally
             if (dAB < 1.5 || dBC < 1.5) {
+              removedStitches.push({ x: b.x, y: b.y, prevX: a.x, prevY: a.y, nextX: c.x, nextY: c.y, pass: passName });
               dropped++;
               i++;
               continue;
@@ -357,6 +358,7 @@
             const dot = ux * vx + uy * vy;
             const dev = pointToSegDist(b.x, b.y, a.x, a.y, c.x, c.y);
             if (dot >= minCos && dev <= maxDevUnits) {
+              removedStitches.push({ x: b.x, y: b.y, prevX: a.x, prevY: a.y, nextX: c.x, nextY: c.y, pass: passName });
               dropped++;
               i++;
               continue;
@@ -365,13 +367,12 @@
           kept.push(b);
           i++;
         }
-        // Preserve last 3 tie-off lock stitches
         while (i < pts.length) kept.push(pts[i++]);
         blk.pts = kept;
       }
     }
 
-    runCollinearPass(58, 2.5, 0.94);
+    runCollinearPass(58, 2.5, 0.94, 'straight');
 
     // Pass 2: True Satin zig-zag pair widening (verifies opposite edges are parallel & close!)
     if (dropped < targetDrop) {
@@ -408,14 +409,15 @@
           if (l01 >= 10 && l12 >= 10 && l23 >= 10) {
             const dot1 = (v01x * v12x + v01y * v12y) / (l01 * l12);
             const dot2 = (v12x * v23x + v12y * v23y) / (l12 * l23);
-            const d02 = Math.hypot(p2.x - p0.x, p2.y - p0.y); // same-side step
-            const d13 = Math.hypot(p3.x - p1.x, p3.y - p1.y); // opposite-side step
+            const d02 = Math.hypot(p2.x - p0.x, p2.y - p0.y);
+            const d13 = Math.hypot(p3.x - p1.x, p3.y - p1.y);
             const d03 = Math.hypot(p3.x - p0.x, p3.y - p0.y);
 
-            // True satin zig-zag: sharp reversals + consecutive points on each edge <= 2.2 mm
             if (dot1 < -0.50 && dot2 < -0.50 && d02 <= 22 && d13 <= 22 && d03 <= 65) {
               cycle++;
               if (cycle % satinStride === 0) {
+                removedStitches.push({ x: p1.x, y: p1.y, prevX: p0.x, prevY: p0.y, nextX: p2.x, nextY: p2.y, pass: 'satin' });
+                removedStitches.push({ x: p2.x, y: p2.y, prevX: p1.x, prevY: p1.y, nextX: p3.x, nextY: p3.y, pass: 'satin' });
                 dropped += 2;
                 i += 2;
                 continue;
@@ -472,6 +474,15 @@
               for (let k = sA; k < sB; k++) {
                 if (!skipMask[k]) {
                   skipMask[k] = 1;
+                  removedStitches.push({
+                    x: pts[k].x,
+                    y: pts[k].y,
+                    prevX: pts[k - 1].x,
+                    prevY: pts[k - 1].y,
+                    nextX: pts[k + 1].x,
+                    nextY: pts[k + 1].y,
+                    pass: 'tatami',
+                  });
                   dropped++;
                 }
               }
@@ -491,7 +502,7 @@
 
     // Pass 3: Slightly broader running-stitch merge (still preserves corners!)
     if (dropped < targetDrop) {
-      runCollinearPass(65, 3.8, 0.86);
+      runCollinearPass(65, 3.8, 0.86, 'straight');
     }
 
     // Pass 4: Gentle curve thinning (only if still below target, still protects corners!)
@@ -520,6 +531,7 @@
             const dot = ((b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y)) / (dAB * dBC);
             const dev = pointToSegDist(b.x, b.y, a.x, a.y, c.x, c.y);
             if (dot >= 0.78 && dev <= 4.0) {
+              removedStitches.push({ x: b.x, y: b.y, prevX: a.x, prevY: a.y, nextX: c.x, nextY: c.y, pass: 'curve' });
               dropped++;
               i++;
               continue;
@@ -549,7 +561,7 @@
       ? ((origStitches - outParsed.stats.stitches) / origStitches) * 100
       : 0;
 
-    return { bytes, parsed: outParsed, achievedPct };
+    return { bytes, parsed: outParsed, achievedPct, removedStitches };
   }
 
   return {

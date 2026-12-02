@@ -175,7 +175,7 @@
               &#11015; Download Reduced .DST
             </button>
             <button id="comparePreviewBtn" class="btn-secondary" type="button">
-              Compare in Preview Opener
+              Compare &amp; Highlight Removed Stitches
             </button>
           </div>
         </div>
@@ -190,9 +190,10 @@
               <input id="previewFileInput" type="file" accept=".dst,.DST" hidden />
             </label>
 
-            <div id="viewModeSwitch" class="segmented hidden" role="group" aria-label="View Original or Reduced">
+            <div id="viewModeSwitch" class="segmented hidden" role="group" aria-label="View Original, Reduced, or Removed Stitches">
               <button id="viewOrigBtn" class="seg-btn" type="button">Original</button>
               <button id="viewReducedBtn" class="seg-btn active" type="button">Reduced</button>
+              <button id="viewDiffBtn" class="seg-btn seg-diff" type="button">Diff (Removed)</button>
             </div>
 
             <button id="exportPngBtn" class="btn-ghost-sm" type="button" disabled>Save PNG</button>
@@ -218,6 +219,11 @@
                 <span>Needle Dots</span>
               </label>
             </div>
+          </div>
+
+          <div id="diffLegend" class="diff-legend hidden">
+            <span class="diff-dot"></span>
+            <span id="diffLegendText">Removed stitches highlighted in red (zoom in to inspect exact spots)</span>
           </div>
         </div>
 

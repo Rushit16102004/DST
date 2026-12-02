@@ -10,9 +10,10 @@
     origParsed: null,
     reducedBytes: null,
     reducedParsed: null,
+    removedStitches: [],
     reducedPct: 10,
     previewParsed: null,
-    previewSource: 'original', // 'original' | 'reduced' | 'standalone'
+    previewSource: 'original', // 'original' | 'reduced' | 'diff' | 'standalone'
     previewTitle: '',
     clothBg: '#12151e',
     showJumps: false,
@@ -65,6 +66,9 @@
   const viewModeSwitch = $('viewModeSwitch');
   const viewOrigBtn = $('viewOrigBtn');
   const viewReducedBtn = $('viewReducedBtn');
+  const viewDiffBtn = $('viewDiffBtn');
+  const diffLegend = $('diffLegend');
+  const diffLegendText = $('diffLegendText');
   const exportPngBtn = $('exportPngBtn');
   const swatches = Array.from(document.querySelectorAll('.swatch'));
   const toggleJumps = $('toggleJumps');
@@ -120,6 +124,7 @@
         state.origParsed = parsed;
         state.reducedBytes = null;
         state.reducedParsed = null;
+        state.removedStitches = [];
 
         uploadTitle.textContent = file.name;
         uploadSub.textContent = `${fmtNum(parsed.stats.stitches)} stitches • Ready to reduce`;
@@ -216,6 +221,7 @@
         const res = reduceDst(state.origParsed, state.reducedPct);
         state.reducedBytes = res.bytes;
         state.reducedParsed = res.parsed;
+        state.removedStitches = res.removedStitches || [];
 
         const origSt = state.origParsed.stats.stitches;
         const newSt = res.parsed.stats.stitches;
@@ -274,7 +280,7 @@
 
   comparePreviewBtn.addEventListener('click', () => {
     if (!state.reducedParsed) return;
-    setPreviewData(state.reducedParsed, 'reduced', state.fileName, true);
+    setPreviewData(state.reducedParsed, 'diff', state.fileName, true);
     switchTab('preview');
   });
 
@@ -293,11 +299,20 @@
     viewModeSwitch.classList.toggle('hidden', !hasBoth);
     viewOrigBtn.classList.toggle('active', source === 'original');
     viewReducedBtn.classList.toggle('active', source === 'reduced');
+    viewDiffBtn.classList.toggle('active', source === 'diff');
+
+    const isDiff = source === 'diff' && hasBoth;
+    diffLegend.classList.toggle('hidden', !isDiff);
+    if (isDiff) {
+      diffLegendText.textContent = `${fmtNum(state.removedStitches.length)} removed stitches highlighted in red (zoom in to inspect)`;
+    }
 
     previewTitle.textContent = title || 'Design Preview';
-    previewBadge.textContent = source === 'reduced'
-      ? `Reduced (${state.reducedPct}%)`
-      : source === 'original' ? 'Original' : 'Viewer';
+    previewBadge.textContent = source === 'diff'
+      ? `Diff (${fmtNum(state.removedStitches.length)} removed)`
+      : source === 'reduced'
+        ? `Reduced (${state.reducedPct}%)`
+        : source === 'original' ? 'Original' : 'Viewer';
 
     const st = parsed.stats;
     pvStitches.textContent = fmtNum(st.stitches);
@@ -330,6 +345,9 @@
   });
   viewReducedBtn.addEventListener('click', () => {
     if (state.reducedParsed) setPreviewData(state.reducedParsed, 'reduced', state.fileName, false);
+  });
+  viewDiffBtn.addEventListener('click', () => {
+    if (state.reducedParsed) setPreviewData(state.reducedParsed, 'diff', state.fileName, false);
   });
 
   swatches.forEach((sw) => {
@@ -371,7 +389,7 @@
       : ['#f5e8c8', '#fbbf24', '#f87171', '#34d399', '#60a5fa', '#e879f9'];
   }
 
-  function drawRecordsOnContext(ctx, w, h, parsed, zoom, panX, panY, bgColor, showJumps, showNodes) {
+  function drawRecordsOnContext(ctx, w, h, parsed, zoom, panX, panY, bgColor, showJumps, showNodes, removedList) {
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, w, h);
 
@@ -391,8 +409,12 @@
     const toPx = (x, y) => [cx + (x - midX) * scale, cy - (y - midY) * scale];
     const palette = getPaletteForBg(bgColor);
 
+    const isDiff = Array.isArray(removedList) && removedList.length > 0;
+
     let colorIdx = 0;
     let prev = null;
+    ctx.save();
+    if (isDiff) ctx.globalAlpha = 0.45;
     ctx.lineWidth = Math.max(1, Math.min(2.2, 0.9 * (window.devicePixelRatio || 1)));
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -432,6 +454,34 @@
       }
     }
     ctx.stroke();
+    ctx.restore();
+
+    if (isDiff) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 59, 59, 0.92)';
+      ctx.fillStyle = '#ff3b3b';
+      ctx.lineWidth = Math.max(1.3, 1.3 * (window.devicePixelRatio || 1));
+      ctx.beginPath();
+      for (const rm of removedList) {
+        const [rx, ry] = toPx(rm.x, rm.y);
+        if (rx < -20 || rx > w + 20 || ry < -20 || ry > h + 20) continue;
+        const [px0, py0] = toPx(rm.prevX, rm.prevY);
+        const [nx0, ny0] = toPx(rm.nextX, rm.nextY);
+        ctx.moveTo(px0, py0);
+        ctx.lineTo(rx, ry);
+        ctx.lineTo(nx0, ny0);
+      }
+      ctx.stroke();
+
+      const dotSz = Math.max(2.2, Math.min(5.0, 2.2 * (window.devicePixelRatio || 1) * Math.sqrt(zoom)));
+      for (const rm of removedList) {
+        const [rx, ry] = toPx(rm.x, rm.y);
+        if (rx >= -10 && rx <= w + 10 && ry >= -10 && ry <= h + 10) {
+          ctx.fillRect(rx - dotSz * 0.5, ry - dotSz * 0.5, dotSz, dotSz);
+        }
+      }
+      ctx.restore();
+    }
 
     if (showNodes) {
       ctx.fillStyle = bgColor === '#f4efe4' ? '#dc2626' : '#fb7185';
@@ -450,6 +500,7 @@
   function renderPreview() {
     if (!dstCanvas.width) resizeCanvas();
     const ctx = dstCanvas.getContext('2d');
+    const diffList = state.previewSource === 'diff' ? state.removedStitches : null;
     drawRecordsOnContext(
       ctx,
       dstCanvas.width,
@@ -460,7 +511,8 @@
       state.panY,
       state.clothBg,
       state.showJumps,
-      state.showNodes
+      state.showNodes,
+      diffList
     );
   }
 
@@ -547,6 +599,7 @@
     expCanvas.width = 1600;
     expCanvas.height = 1600;
     const ctx = expCanvas.getContext('2d');
+    const diffList = state.previewSource === 'diff' ? state.removedStitches : null;
     drawRecordsOnContext(
       ctx,
       1600,
@@ -557,7 +610,8 @@
       0,
       state.clothBg,
       state.showJumps,
-      false
+      false,
+      diffList
     );
     expCanvas.toBlob((blob) => {
       if (!blob) return;

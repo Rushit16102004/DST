@@ -561,6 +561,32 @@ input[type="range"]::-moz-range-thumb {
   color: #14161b;
 }
 
+.seg-btn.seg-diff.active {
+  background: #ef4444;
+  color: #fff;
+}
+
+.diff-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: 10px;
+  padding: 7px 11px;
+  font-size: 0.78rem;
+  color: #fca5a5;
+}
+
+.diff-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ff3b3b;
+  box-shadow: 0 0 8px rgba(255, 59, 59, 0.8);
+  flex-shrink: 0;
+}
+
 .preview-controls {
   display: flex;
   align-items: center;
