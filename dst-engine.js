@@ -238,6 +238,7 @@
 
     // END record
     body.push(0x00, 0x00, 0xf3);
+    totalCount++;
 
     const safeLabel = (label || 'DESIGN')
       .replace(/[^\x20-\x7e]/g, '_')
@@ -344,7 +345,7 @@
           const dAB = Math.hypot(b.x - a.x, b.y - a.y);
           const dBC = Math.hypot(c.x - b.x, c.y - b.y);
 
-          if (dAC <= maxSegUnits) {
+          if (dAC >= 5 && dAC <= maxSegUnits) {
             if (dAB < 1.5 || dBC < 1.5) {
               removedStitches.push({ x: b.x, y: b.y, prevX: a.x, prevY: a.y, nextX: c.x, nextY: c.y, pass: passName });
               dropped++;
@@ -413,7 +414,7 @@
             const d13 = Math.hypot(p3.x - p1.x, p3.y - p1.y);
             const d03 = Math.hypot(p3.x - p0.x, p3.y - p0.y);
 
-            if (dot1 < -0.50 && dot2 < -0.50 && d02 <= 22 && d13 <= 22 && d03 <= 65) {
+            if (dot1 < -0.50 && dot2 < -0.50 && d02 <= 22 && d13 <= 22 && d03 >= 5 && d03 <= 65) {
               cycle++;
               if (cycle % satinStride === 0) {
                 removedStitches.push({ x: p1.x, y: p1.y, prevX: p0.x, prevY: p0.y, nextX: p2.x, nextY: p2.y, pass: 'satin' });
@@ -527,7 +528,7 @@
           const dAB = Math.hypot(b.x - a.x, b.y - a.y);
           const dBC = Math.hypot(c.x - b.x, c.y - b.y);
           step++;
-          if (step % ratioNeeded === 0 && dAC <= 62 && dAB > 0 && dBC > 0) {
+          if (step % ratioNeeded === 0 && dAC >= 5 && dAC <= 62 && dAB > 0 && dBC > 0) {
             const dot = ((b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y)) / (dAB * dBC);
             const dev = pointToSegDist(b.x, b.y, a.x, a.y, c.x, c.y);
             if (dot >= 0.78 && dev <= 4.0) {
