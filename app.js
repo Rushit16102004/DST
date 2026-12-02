@@ -4,7 +4,6 @@
 
   const { decodeDst, reduceDst } = window.DstEngine;
 
-  // State
   const state = {
     fileName: '',
     origParsed: null,
@@ -13,7 +12,7 @@
     removedStitches: [],
     reducedPct: 10,
     previewParsed: null,
-    previewSource: 'original', // 'original' | 'reduced' | 'diff' | 'standalone'
+    previewSource: 'original',
     previewTitle: '',
     clothBg: '#12151e',
     showJumps: false,
@@ -24,12 +23,15 @@
     deferredPrompt: null,
   };
 
-  // Elements
   const $ = (id) => document.getElementById(id);
   const tabReducer = $('tabReducer');
   const tabPreview = $('tabPreview');
   const panelReducer = $('panelReducer');
   const panelPreview = $('panelPreview');
+
+  const errorBanner = $('errorBanner');
+  const errorText = $('errorText');
+  const closeErrorBtn = $('closeErrorBtn');
 
   const dropZone = $('dropZone');
   const dstFileInput = $('dstFileInput');
@@ -52,6 +54,7 @@
 
   const resultCard = $('resultCard');
   const achievedBadge = $('achievedBadge');
+  const reduceWarning = $('reduceWarning');
   const resOrigStitches = $('resOrigStitches');
   const resNewStitches = $('resNewStitches');
   const resSavedVal = $('resSavedVal');
@@ -61,7 +64,6 @@
   const downloadBtn = $('downloadBtn');
   const comparePreviewBtn = $('comparePreviewBtn');
 
-  // Preview elements
   const previewFileInput = $('previewFileInput');
   const viewModeSwitch = $('viewModeSwitch');
   const viewOrigBtn = $('viewOrigBtn');
@@ -87,14 +89,24 @@
   const pvSizeIn = $('pvSizeIn');
   const pvJumpsColors = $('pvJumpsColors');
 
-  // Install elements
   const installAppBtn = $('installAppBtn');
   const installModal = $('installModal');
   const closeInstallModal = $('closeInstallModal');
 
   const fmtNum = (n) => Number(n || 0).toLocaleString();
 
-  // ---------------- Tabs ----------------
+  function showError(msg) {
+    errorText.textContent = msg;
+    errorBanner.classList.remove('hidden');
+  }
+
+  function clearError() {
+    errorBanner.classList.add('hidden');
+    errorText.textContent = '';
+  }
+
+  closeErrorBtn.addEventListener('click', clearError);
+
   function switchTab(tab) {
     const isReducer = tab === 'reducer';
     tabReducer.classList.toggle('active', isReducer);
@@ -112,9 +124,18 @@
   tabReducer.addEventListener('click', () => switchTab('reducer'));
   tabPreview.addEventListener('click', () => switchTab('preview'));
 
-  // ---------------- File Loading ----------------
   function loadMainDstFile(file) {
     if (!file) return;
+    clearError();
+    if (!/\.dst$/i.test(file.name)) {
+      showError('Not a .DST file. Please choose a Tajima .DST embroidery file.');
+      return;
+    }
+    if (file.size < 515) {
+      showError('File too small to be a valid .DST file (minimum 515 bytes).');
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
       try {
@@ -133,17 +154,17 @@
         origStitchesVal.textContent = fmtNum(parsed.stats.stitches);
         origSizeMmVal.textContent = `${parsed.stats.widthMm.toFixed(1)} × ${parsed.stats.heightMm.toFixed(1)}`;
         origSizeInVal.textContent = `${(parsed.stats.widthMm / 25.4).toFixed(1)} × ${(parsed.stats.heightMm / 25.4).toFixed(1)}`;
-        origColorsVal.textContent = `${parsed.stats.colors} col / ${parsed.stats.stops} stop`;
+        origColorsVal.textContent = `${parsed.stats.colorCount} (${parsed.stats.colorChanges} chg)`;
 
         fileStatsCard.classList.remove('hidden');
         resultCard.classList.add('hidden');
+        reduceWarning.classList.add('hidden');
         generateBtn.disabled = false;
         updateEstimate();
 
-        // Also preload into preview opener
         setPreviewData(parsed, 'original', file.name, true);
       } catch (err) {
-        alert(err.message || 'Could not read this .DST file.');
+        showError(err.message || 'Not a valid .DST file.');
       }
     };
     reader.readAsArrayBuffer(file);
@@ -180,7 +201,6 @@
     if (file) loadMainDstFile(file);
   });
 
-  // ---------------- Slider & Presets ----------------
   function setSliderPct(val) {
     const pct = Math.max(0, Math.min(30, parseInt(val, 10) || 0));
     state.reducedPct = pct;
@@ -209,13 +229,12 @@
     btn.addEventListener('click', () => setSliderPct(btn.dataset.pct));
   });
 
-  // ---------------- Generate Reduced DST ----------------
   generateBtn.addEventListener('click', () => {
     if (!state.origParsed) return;
+    clearError();
     generateBtn.disabled = true;
     generateBtn.textContent = 'Generating...';
 
-    // Yield one frame so mobile UI updates smoothly
     requestAnimationFrame(() => {
       try {
         const res = reduceDst(state.origParsed, state.reducedPct);
@@ -240,16 +259,22 @@
         resSavedVal.textContent = `-${fmtNum(saved)} (${res.achievedPct.toFixed(1)}%)`;
         achievedBadge.textContent = `Reduced ${res.achievedPct.toFixed(1)}%`;
         resMaxLenVal.textContent = `${maxMm.toFixed(1)} mm`;
-        resStopsVal.textContent = `${res.parsed.stats.colors} / ${res.parsed.stats.stops}`;
+        resStopsVal.textContent = `${res.parsed.stats.colorCount} col / ${res.parsed.stats.stops} stop`;
         resSizeCheckVal.textContent = `${res.parsed.stats.widthMm.toFixed(1)}×${res.parsed.stats.heightMm.toFixed(1)} mm`;
+
+        if (state.reducedPct > 0 && res.achievedPct < state.reducedPct - 3) {
+          reduceWarning.textContent = `Only ${res.achievedPct.toFixed(1)}% could be removed safely without altering corners, underlay, or satin edges.`;
+          reduceWarning.classList.remove('hidden');
+        } else {
+          reduceWarning.classList.add('hidden');
+        }
 
         resultCard.classList.remove('hidden');
         resultCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
-        // Update preview opener with Reduced active & compare toggle enabled
         setPreviewData(res.parsed, 'reduced', state.fileName, true);
       } catch (err) {
-        alert(err.message || 'Failed to reduce .DST file.');
+        showError(`Reduction failed: ${err.message || 'Unknown error'}`);
       } finally {
         generateBtn.disabled = false;
         generateBtn.textContent = 'Generate Reduced .DST';
@@ -284,7 +309,6 @@
     switchTab('preview');
   });
 
-  // ---------------- Preview Opener & Canvas ----------------
   function setPreviewData(parsed, source, title, resetFit) {
     state.previewParsed = parsed;
     state.previewSource = source;
@@ -318,7 +342,7 @@
     pvStitches.textContent = fmtNum(st.stitches);
     pvSizeMm.textContent = `${st.widthMm.toFixed(1)} × ${st.heightMm.toFixed(1)}`;
     pvSizeIn.textContent = `${(st.widthMm / 25.4).toFixed(1)} × ${(st.heightMm / 25.4).toFixed(1)}`;
-    pvJumpsColors.textContent = `${st.jumps} / ${st.colors}`;
+    pvJumpsColors.textContent = `${st.jumps} / ${st.colorCount} (${st.colorChanges} chg)`;
 
     if (resetFit) fitCanvasToDesign();
     renderPreview();
@@ -327,13 +351,24 @@
   previewFileInput.addEventListener('change', (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
+    clearError();
+    if (!/\.dst$/i.test(file.name)) {
+      showError('Not a .DST file. Please choose a Tajima .DST file.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size < 515) {
+      showError('File too small to be a valid .DST file.');
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       try {
         const parsed = decodeDst(new Uint8Array(reader.result));
         setPreviewData(parsed, 'standalone', file.name, true);
       } catch (err) {
-        alert(err.message || 'Could not open .DST preview.');
+        showError(err.message || 'Could not open .DST preview.');
       }
     };
     reader.readAsArrayBuffer(file);
@@ -382,6 +417,19 @@
     state.panY = 0;
   }
 
+  // Zoom centered on a specific canvas pixel (px, py)
+  function zoomAtCanvasPoint(factor, px, py) {
+    const oldZoom = state.zoom;
+    const newZoom = Math.max(0.4, Math.min(18, oldZoom * factor));
+    const ratio = newZoom / oldZoom;
+    const cx = dstCanvas.width * 0.5;
+    const cy = dstCanvas.height * 0.5;
+    state.panX = (px - cx) - (px - cx - state.panX) * ratio;
+    state.panY = (py - cy) - (py - cy - state.panY) * ratio;
+    state.zoom = newZoom;
+    renderPreview();
+  }
+
   function getPaletteForBg(bgHex) {
     const isLight = bgHex.toLowerCase() === '#f4efe4';
     return isLight
@@ -408,7 +456,6 @@
 
     const toPx = (x, y) => [cx + (x - midX) * scale, cy - (y - midY) * scale];
     const palette = getPaletteForBg(bgColor);
-
     const isDiff = Array.isArray(removedList) && removedList.length > 0;
 
     let colorIdx = 0;
@@ -516,21 +563,13 @@
     );
   }
 
-  // Zoom controls
-  zoomInBtn.addEventListener('click', () => {
-    state.zoom = Math.min(18, state.zoom * 1.4);
-    renderPreview();
-  });
-  zoomOutBtn.addEventListener('click', () => {
-    state.zoom = Math.max(0.4, state.zoom / 1.4);
-    renderPreview();
-  });
+  zoomInBtn.addEventListener('click', () => zoomAtCanvasPoint(1.4, dstCanvas.width * 0.5, dstCanvas.height * 0.5));
+  zoomOutBtn.addEventListener('click', () => zoomAtCanvasPoint(1 / 1.4, dstCanvas.width * 0.5, dstCanvas.height * 0.5));
   zoomFitBtn.addEventListener('click', () => {
     fitCanvasToDesign();
     renderPreview();
   });
 
-  // Pan & Pinch on Canvas
   const pointers = new Map();
   let lastDist = null;
   let lastMid = null;
@@ -558,11 +597,12 @@
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       const mid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
       if (lastDist && lastMid) {
-        const factor = dist / lastDist;
-        state.zoom = Math.max(0.4, Math.min(18, state.zoom * factor));
+        const rect = dstCanvas.getBoundingClientRect();
+        const midCanvasX = (mid.x - rect.left) * dpr;
+        const midCanvasY = (mid.y - rect.top) * dpr;
         state.panX += (mid.x - lastMid.x) * dpr;
         state.panY += (mid.y - lastMid.y) * dpr;
-        renderPreview();
+        zoomAtCanvasPoint(dist / lastDist, midCanvasX, midCanvasY);
       }
       lastDist = dist;
       lastMid = mid;
@@ -580,9 +620,12 @@
   dstCanvas.addEventListener('wheel', (e) => {
     if (!state.previewParsed) return;
     e.preventDefault();
+    const rect = dstCanvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const px = (e.clientX - rect.left) * dpr;
+    const py = (e.clientY - rect.top) * dpr;
     const factor = e.deltaY < 0 ? 1.15 : 0.87;
-    state.zoom = Math.max(0.4, Math.min(18, state.zoom * factor));
-    renderPreview();
+    zoomAtCanvasPoint(factor, px, py);
   }, { passive: false });
 
   window.addEventListener('resize', () => {
@@ -592,7 +635,6 @@
     }
   });
 
-  // Export clean high-res PNG
   exportPngBtn.addEventListener('click', () => {
     if (!state.previewParsed) return;
     const expCanvas = document.createElement('canvas');
@@ -627,7 +669,6 @@
     }, 'image/png');
   });
 
-  // ---------------- PWA Install & Service Worker ----------------
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     state.deferredPrompt = e;

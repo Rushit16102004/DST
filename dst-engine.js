@@ -7,7 +7,6 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  // Balanced-ternary encoding lookup for dx/dy in [-121, 121]
   const X_WEIGHTS = [
     [81, 2, 0x04, 0x08],
     [27, 1, 0x04, 0x08],
@@ -82,7 +81,7 @@
 
   function decodeDst(uint8Array) {
     if (!uint8Array || uint8Array.length < 515) {
-      throw new Error('Invalid .DST file (file is too short or corrupted).');
+      throw new Error('File too small to be a valid .DST file (minimum 515 bytes).');
     }
 
     let headerRaw = '';
@@ -101,9 +100,10 @@
     let minX = 0, maxX = 0, minY = 0, maxY = 0;
     let stitchCount = 0;
     let jumpCount = 0;
-    let colorCount = 0;
+    let colorChanges = 0;
     let stopCount = 0;
     let tinyCount = 0;
+    let maxStitchUnits = 0;
 
     for (let i = 512; i + 2 < uint8Array.length; i += 3) {
       const b0 = uint8Array[i];
@@ -144,13 +144,15 @@
       if (ctrl === 0x03) {
         cmd = 'STITCH';
         stitchCount++;
-        if (Math.hypot(dx, dy) < 5) tinyCount++;
+        const len = Math.hypot(dx, dy);
+        if (len < 5) tinyCount++;
+        if (len > maxStitchUnits) maxStitchUnits = len;
       } else if (ctrl === 0x83) {
         cmd = 'JUMP';
         jumpCount++;
       } else if (ctrl === 0xc3) {
         cmd = 'COLOR';
-        colorCount++;
+        colorChanges++;
       } else if (ctrl === 0x43) {
         cmd = 'STOP';
         stopCount++;
@@ -176,9 +178,12 @@
         totalRecords: records.length,
         stitches: stitchCount,
         jumps: jumpCount,
-        colors: colorCount,
+        colors: colorChanges,
+        colorChanges,
+        colorCount: colorChanges + 1,
         stops: stopCount,
         tinyStitches: tinyCount,
+        maxStitchUnits,
         minX,
         maxX,
         minY,
@@ -197,7 +202,7 @@
     let curY = 0;
     let minX = 0, maxX = 0, minY = 0, maxY = 0;
     let totalCount = 0;
-    let colorCount = 0;
+    let colorChanges = 0;
 
     function pushStep(dx, dy, cmd, ctrl) {
       const rec = encodeRecord(dx, dy, cmd, ctrl);
@@ -209,7 +214,7 @@
       if (curY < minY) minY = curY;
       if (curY > maxY) maxY = curY;
       totalCount++;
-      if (cmd === 'COLOR') colorCount++;
+      if (cmd === 'COLOR') colorChanges++;
     }
 
     for (const r of records) {
@@ -222,7 +227,7 @@
 
       if (maxD > 121) {
         const steps = Math.ceil(maxD / 110);
-        const midCmd = r.cmd === 'JUMP' ? 'JUMP' : 'STITCH';
+        const midCmd = r.cmd === 'STITCH' ? 'STITCH' : 'JUMP';
         for (let s = 1; s <= steps; s++) {
           const frac = 1.0 / (steps - s + 1);
           const nx = Math.round(curX + (tx - curX) * frac);
@@ -236,7 +241,6 @@
       }
     }
 
-    // END record + DOS/Tajima EOF byte (0x1A) matching factory .DST files
     body.push(0x00, 0x00, 0xf3, 0x1a);
     totalCount++;
 
@@ -251,7 +255,7 @@
     const headerStr =
       `LA:${safeLabel}\r` +
       `ST:${padNum(totalCount, 7)}\r` +
-      `CO:${padNum(colorCount, 3)}\r` +
+      `CO:${padNum(colorChanges, 3)}\r` +
       `+X:${padNum(Math.max(0, maxX), 5)}\r` +
       `-X:${padNum(Math.abs(Math.min(0, minX)), 5)}\r` +
       `+Y:${padNum(Math.max(0, maxY), 5)}\r` +
@@ -281,18 +285,40 @@
   }
 
   /**
-   * Smart Stitch Reducer (0% - 30%):
-   * - Never deletes COLOR, STOP (sequin/cording), JUMP, END, or tie-in/tie-off lock stitches.
-   * - Pass 1: Merge collinear running stitches & safe micro-stitches (max resulting stitch <= 5.8 mm).
-   * - Pass 2: Widen satin zig-zags (drop full left-right zig-zag pairs) and tatami fills (drop even 2-row back-and-forth passes) cleanly without breaking borders or causing long cross-fill jumps.
-   * - Pass 3: Slightly looser running-stitch merge (<= 6.5 mm) if needed to hit target %.
+   * Underlay heuristic:
+   * Protects the first min(25%, 36) stitches of a long run (>= 24 stitches) when
+   * stitches are short (<= 3.5 mm) and either alternate direction or form a base path
+   * before top stitching begins. Always protects at least the first 3 lock stitches.
    */
+  function detectSafeStart(pts) {
+    if (pts.length < 24) return 3;
+    const scanLimit = Math.min(Math.floor(pts.length * 0.25), 36);
+    let shortCount = 0;
+    let reversals = 0;
+    for (let i = 3; i < scanLimit; i++) {
+      const dx1 = pts[i - 1].x - pts[i - 2].x;
+      const dy1 = pts[i - 1].y - pts[i - 2].y;
+      const dx2 = pts[i].x - pts[i - 1].x;
+      const dy2 = pts[i].y - pts[i - 1].y;
+      const l1 = Math.hypot(dx1, dy1);
+      const l2 = Math.hypot(dx2, dy2);
+      if (l2 <= 35) shortCount++;
+      if (l1 >= 5 && l2 >= 5) {
+        const dot = (dx1 * dx2 + dy1 * dy2) / (l1 * l2);
+        if (dot < -0.35) reversals++;
+      }
+    }
+    if (shortCount >= (scanLimit - 3) * 0.7 && reversals >= 3) {
+      return Math.max(3, scanLimit);
+    }
+    return 3;
+  }
+
   function reduceDst(parsed, targetPercent) {
     const pct = Math.max(0, Math.min(30, Number(targetPercent) || 0));
     if (pct <= 0) {
       const rawBytes = encodeDst(parsed.records, parsed.label);
-      const outParsed = decodeDst(rawBytes);
-      return { bytes: rawBytes, parsed: outParsed, achievedPct: 0, removedStitches: [] };
+      return { bytes: rawBytes, parsed: decodeDst(rawBytes), achievedPct: 0, removedStitches: [] };
     }
 
     const origStitches = parsed.stats.stitches;
@@ -302,7 +328,6 @@
       return { bytes: rawBytes, parsed: decodeDst(rawBytes), achievedPct: 0, removedStitches: [] };
     }
 
-    // Break records into continuous STITCH runs separated by non-STITCH commands
     const blocks = [];
     let curRun = [];
     for (const r of parsed.records) {
@@ -316,24 +341,38 @@
         blocks.push({ type: 'CTRL', rec: { x: r.x, y: r.y, cmd: r.cmd, ctrl: r.ctrl } });
       }
     }
-    if (curRun.length > 0) {
-      blocks.push({ type: 'RUN', pts: curRun });
+    if (curRun.length > 0) blocks.push({ type: 'RUN', pts: curRun });
+
+    let totalRunStitches = 0;
+    for (const blk of blocks) {
+      if (blk.type === 'RUN') totalRunStitches += blk.pts.length;
+    }
+
+    for (const blk of blocks) {
+      if (blk.type === 'RUN') {
+        blk.origLen = blk.pts.length;
+        blk.quota = Math.ceil((targetDrop * blk.pts.length) / Math.max(1, totalRunStitches));
+        blk.dropped = 0;
+        blk.safeStart = detectSafeStart(blk.pts);
+      }
     }
 
     let dropped = 0;
     const removedStitches = [];
 
-    // Pass 1: Collinear & near-duplicate merge (zero visible shape change, never cuts corners!)
-    function runCollinearPass(maxSegUnits, maxDevUnits, minCos, passName) {
+    function runCollinearPass(maxSegUnits, maxDevUnits, minCos, passName, ignoreQuota) {
       for (const blk of blocks) {
         if (dropped >= targetDrop) break;
-        if (blk.type !== 'RUN' || blk.pts.length < 9) continue;
+        if (blk.type !== 'RUN' || blk.pts.length < blk.safeStart + 6) continue;
+        if (!ignoreQuota && blk.dropped >= blk.quota) continue;
+
         const pts = blk.pts;
-        // Preserve first 3 tie-in lock stitches
-        const kept = [pts[0], pts[1], pts[2]];
-        let i = 3;
+        const startIdx = Math.min(blk.safeStart, pts.length - 3);
+        const kept = pts.slice(0, startIdx);
+        let i = startIdx;
+
         while (i < pts.length - 3) {
-          if (dropped >= targetDrop) {
+          if (dropped >= targetDrop || (!ignoreQuota && blk.dropped >= blk.quota)) {
             kept.push(pts[i++]);
             continue;
           }
@@ -349,6 +388,7 @@
             if (dAB < 1.5 || dBC < 1.5) {
               removedStitches.push({ x: b.x, y: b.y, prevX: a.x, prevY: a.y, nextX: c.x, nextY: c.y, pass: passName });
               dropped++;
+              blk.dropped++;
               i++;
               continue;
             }
@@ -361,6 +401,7 @@
             if (dot >= minCos && dev <= maxDevUnits) {
               removedStitches.push({ x: b.x, y: b.y, prevX: a.x, prevY: a.y, nextX: c.x, nextY: c.y, pass: passName });
               dropped++;
+              blk.dropped++;
               i++;
               continue;
             }
@@ -373,27 +414,29 @@
       }
     }
 
-    runCollinearPass(58, 2.5, 0.94, 'straight');
+    // Pass 1: Straight running stitches
+    runCollinearPass(58, 2.5, 0.94, 'straight', false);
 
-    // Pass 2: True Satin zig-zag pair widening (verifies opposite edges are parallel & close!)
+    // Pass 2: Satin zig-zag widening (stride 8/6/5, max 20% loss per satin block)
     if (dropped < targetDrop) {
-      const satinStride = pct >= 22 ? 3 : pct >= 14 ? 4 : 6;
-
+      const satinStride = pct >= 22 ? 5 : pct >= 14 ? 6 : 8;
       for (const blk of blocks) {
         if (dropped >= targetDrop) break;
-        if (blk.type !== 'RUN' || blk.pts.length < 12) continue;
+        if (blk.type !== 'RUN' || blk.pts.length < blk.safeStart + 9) continue;
+        if (blk.dropped >= blk.quota) continue;
 
+        const maxSatinDrop = Math.floor(blk.origLen * 0.20);
         const pts = blk.pts;
-        const kept = [pts[0], pts[1], pts[2]];
+        const startIdx = Math.min(blk.safeStart, pts.length - 5);
+        const kept = pts.slice(0, startIdx);
         let cycle = 0;
-        let i = 3;
+        let i = startIdx;
 
         while (i < pts.length - 5) {
-          if (dropped >= targetDrop) {
+          if (dropped >= targetDrop || blk.dropped >= blk.quota || blk.dropped + 2 > maxSatinDrop) {
             kept.push(pts[i++]);
             continue;
           }
-
           const p0 = kept[kept.length - 1];
           const p1 = pts[i];
           const p2 = pts[i + 1];
@@ -402,7 +445,6 @@
           const v01x = p1.x - p0.x, v01y = p1.y - p0.y;
           const v12x = p2.x - p1.x, v12y = p2.y - p1.y;
           const v23x = p3.x - p2.x, v23y = p3.y - p2.y;
-
           const l01 = Math.hypot(v01x, v01y);
           const l12 = Math.hypot(v12x, v12y);
           const l23 = Math.hypot(v23x, v23y);
@@ -420,60 +462,60 @@
                 removedStitches.push({ x: p1.x, y: p1.y, prevX: p0.x, prevY: p0.y, nextX: p2.x, nextY: p2.y, pass: 'satin' });
                 removedStitches.push({ x: p2.x, y: p2.y, prevX: p1.x, prevY: p1.y, nextX: p3.x, nextY: p3.y, pass: 'satin' });
                 dropped += 2;
+                blk.dropped += 2;
                 i += 2;
                 continue;
               }
             }
           }
-
           kept.push(p1);
           i++;
         }
-
         while (i < pts.length) kept.push(pts[i++]);
         blk.pts = kept;
       }
     }
 
-    // Pass 2B: Multi-stitch tatami 2-row back-and-forth pass skipping
+    // Pass 2B: Tatami 2-row interior skipping (preserves both end stitches of every row!)
     if (dropped < targetDrop) {
       const rowStride = pct >= 22 ? 3 : pct >= 12 ? 4 : 6;
       for (const blk of blocks) {
         if (dropped >= targetDrop) break;
-        if (blk.type !== 'RUN' || blk.pts.length < 20) continue;
+        if (blk.type !== 'RUN' || blk.pts.length < blk.safeStart + 14) continue;
+        if (blk.dropped >= blk.quota) continue;
 
         const pts = blk.pts;
-        const rowStarts = [3];
-        for (let i = 4; i < pts.length - 4; i++) {
+        const startIdx = Math.min(blk.safeStart, pts.length - 4);
+        const rowStarts = [startIdx];
+        for (let i = startIdx + 1; i < pts.length - 4; i++) {
           const ax = pts[i].x - pts[i - 1].x, ay = pts[i].y - pts[i - 1].y;
           const bx = pts[i + 1].x - pts[i].x, by = pts[i + 1].y - pts[i].y;
           const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
           if (la >= 6 && lb >= 6) {
             const dot = (ax * bx + ay * by) / (la * lb);
-            if (dot < -0.55) {
-              rowStarts.push(i);
-            }
+            if (dot < -0.55) rowStarts.push(i);
           }
         }
         rowStarts.push(pts.length - 3);
-
         if (rowStarts.length < 6) continue;
 
         const skipMask = new Uint8Array(pts.length);
         let pairCount = 0;
         for (let r = 1; r + 2 < rowStarts.length - 1; r += 2) {
-          if (dropped >= targetDrop) break;
+          if (dropped >= targetDrop || blk.dropped >= blk.quota) break;
           const sA = rowStarts[r];
           const sB = rowStarts[r + 2];
-          const lenA = sB - sA;
-          if (lenA < 3 || lenA > 24) continue;
-          const prevPt = pts[sA - 1];
-          const nextPt = pts[sB];
-          if (Math.hypot(nextPt.x - prevPt.x, nextPt.y - prevPt.y) <= 22) {
-            pairCount++;
-            if (pairCount % rowStride === 0) {
-              for (let k = sA; k < sB; k++) {
-                if (!skipMask[k]) {
+          const mid = rowStarts[r + 1];
+          // Handle rows with < 3 stitches safely; keep both end stitches of each row
+          if (mid - sA < 3 || sB - mid < 3 || sB - sA > 28) continue;
+
+          pairCount++;
+          if (pairCount % rowStride === 0) {
+            // Remove interior stitches of row r (sA+1 .. mid-2) and row r+1 (mid+1 .. sB-2)
+            for (const [rs, re] of [[sA, mid], [mid, sB]]) {
+              for (let k = rs + 1; k < re - 1; k++) {
+                if (dropped >= targetDrop || blk.dropped >= blk.quota) break;
+                if (!skipMask[k] && Math.hypot(pts[k + 1].x - pts[k - 1].x, pts[k + 1].y - pts[k - 1].y) <= 65) {
                   skipMask[k] = 1;
                   removedStitches.push({
                     x: pts[k].x,
@@ -485,6 +527,7 @@
                     pass: 'tatami',
                   });
                   dropped++;
+                  blk.dropped++;
                 }
               }
             }
@@ -501,52 +544,16 @@
       }
     }
 
-    // Pass 3: Slightly broader running-stitch merge (still preserves corners!)
+    // Pass 3: Slightly broader running-stitch merge respecting quotas
     if (dropped < targetDrop) {
-      runCollinearPass(65, 3.8, 0.86, 'straight');
+      runCollinearPass(65, 3.8, 0.86, 'straight', false);
     }
 
-    // Pass 4: Gentle curve thinning (only if still below target, still protects corners!)
+    // Pass 4: Final fallback pass (may ignore per-block quotas to reach remaining target)
     if (dropped < targetDrop) {
-      const ratioNeeded = Math.max(2, Math.floor((origStitches - dropped) / Math.max(1, targetDrop - dropped)));
-      for (const blk of blocks) {
-        if (dropped >= targetDrop) break;
-        if (blk.type !== 'RUN' || blk.pts.length < 10) continue;
-        const pts = blk.pts;
-        const kept = [pts[0], pts[1], pts[2]];
-        let step = 0;
-        let i = 3;
-        while (i < pts.length - 3) {
-          if (dropped >= targetDrop) {
-            kept.push(pts[i++]);
-            continue;
-          }
-          const a = kept[kept.length - 1];
-          const b = pts[i];
-          const c = pts[i + 1];
-          const dAC = Math.hypot(c.x - a.x, c.y - a.y);
-          const dAB = Math.hypot(b.x - a.x, b.y - a.y);
-          const dBC = Math.hypot(c.x - b.x, c.y - b.y);
-          step++;
-          if (step % ratioNeeded === 0 && dAC >= 5 && dAC <= 62 && dAB > 0 && dBC > 0) {
-            const dot = ((b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y)) / (dAB * dBC);
-            const dev = pointToSegDist(b.x, b.y, a.x, a.y, c.x, c.y);
-            if (dot >= 0.78 && dev <= 4.0) {
-              removedStitches.push({ x: b.x, y: b.y, prevX: a.x, prevY: a.y, nextX: c.x, nextY: c.y, pass: 'curve' });
-              dropped++;
-              i++;
-              continue;
-            }
-          }
-          kept.push(b);
-          i++;
-        }
-        while (i < pts.length) kept.push(pts[i++]);
-        blk.pts = kept;
-      }
+      runCollinearPass(65, 4.2, 0.80, 'curve', true);
     }
 
-    // Rebuild flat record stream
     const outRecords = [];
     for (const blk of blocks) {
       if (blk.type === 'RUN') {
@@ -558,10 +565,26 @@
 
     const bytes = encodeDst(outRecords, parsed.label);
     const outParsed = decodeDst(bytes);
-    const achievedPct = origStitches > 0
-      ? ((origStitches - outParsed.stats.stitches) / origStitches) * 100
-      : 0;
 
+    // Safety checks
+    const os = parsed.stats;
+    const ns = outParsed.stats;
+    if (
+      ns.endX !== os.endX ||
+      ns.endY !== os.endY ||
+      Math.abs(ns.widthMm - os.widthMm) > 0.05 ||
+      Math.abs(ns.heightMm - os.heightMm) > 0.05
+    ) {
+      throw new Error('Safety check failed: output dimensions or end coordinate shifted.');
+    }
+    if (ns.colorChanges !== os.colorChanges || ns.stops !== os.stops || ns.jumps !== os.jumps) {
+      throw new Error('Safety check failed: COLOR, STOP, or JUMP count changed.');
+    }
+    if (ns.maxStitchUnits > 121 && os.maxStitchUnits <= 121) {
+      throw new Error('Safety check failed: output contains a stitch longer than 12.1 mm.');
+    }
+
+    const achievedPct = origStitches > 0 ? ((origStitches - ns.stitches) / origStitches) * 100 : 0;
     return { bytes, parsed: outParsed, achievedPct, removedStitches };
   }
 

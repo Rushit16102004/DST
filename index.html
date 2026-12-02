@@ -43,6 +43,12 @@
     <main class="main-content">
       <!-- ==================== TAB 1: STITCH REDUCER ==================== -->
       <section id="panelReducer" class="tab-panel active" role="tabpanel">
+        <!-- Inline Error Banner -->
+        <div id="errorBanner" class="error-banner hidden" role="alert">
+          <span id="errorText"></span>
+          <button id="closeErrorBtn" class="banner-close" type="button" aria-label="Dismiss error">&times;</button>
+        </div>
+
         <!-- Upload Card -->
         <div id="dropZone" class="upload-card" tabindex="0" role="button" aria-label="Upload DST file">
           <input id="dstFileInput" type="file" accept=".dst,.DST" hidden />
@@ -138,6 +144,8 @@
             <span class="badge badge-success">Ready for Machine</span>
             <span id="achievedBadge" class="saved-pill">—</span>
           </div>
+
+          <div id="reduceWarning" class="warn-banner hidden" role="status"></div>
 
           <div class="compare-row">
             <div class="compare-box">

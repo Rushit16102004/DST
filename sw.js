@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dst-studio-v5';
+const CACHE_NAME = 'dst-studio-v6';
 const ASSETS = [
   './',
   './index.html',
@@ -12,7 +12,15 @@ const ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled(
+        ASSETS.map((url) =>
+          fetch(url).then((resp) => {
+            if (resp && resp.ok) return cache.put(url, resp);
+          })
+        )
+      )
+    )
   );
   self.skipWaiting();
 });
@@ -28,15 +36,24 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const reqUrl = new URL(event.request.url);
+  if (reqUrl.origin !== self.location.origin) return;
+
+  // Stale-while-revalidate for app's own files, with offline fallback to ./index.html
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      if (cached) return cached;
-      return fetch(event.request).then((resp) => {
-        if (!resp || resp.status !== 200 || resp.type !== 'basic') return resp;
-        const copy = resp.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-        return resp;
-      }).catch(() => caches.match('./index.html'));
-    })
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.match(event.request).then((cached) => {
+        const networkFetch = fetch(event.request)
+          .then((resp) => {
+            if (resp && resp.status === 200 && resp.type === 'basic') {
+              cache.put(event.request, resp.clone());
+            }
+            return resp;
+          })
+          .catch(() => cached || caches.match('./index.html'));
+
+        return cached || networkFetch;
+      })
+    )
   );
 });
