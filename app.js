@@ -421,7 +421,7 @@
   // Zoom centered on a specific canvas pixel (px, py)
   function zoomAtCanvasPoint(factor, px, py) {
     const oldZoom = state.zoom;
-    const newZoom = Math.max(0.4, Math.min(18, oldZoom * factor));
+    const newZoom = Math.max(0.4, Math.min(5000, oldZoom * factor));
     const ratio = newZoom / oldZoom;
     const cx = dstCanvas.width * 0.5;
     const cy = dstCanvas.height * 0.5;
