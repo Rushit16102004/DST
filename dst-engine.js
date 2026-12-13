@@ -511,9 +511,9 @@
             const d02 = Math.hypot(p2.x - p0.x, p2.y - p0.y);
             const d13 = Math.hypot(p3.x - p1.x, p3.y - p1.y);
             const d03 = Math.hypot(p3.x - p0.x, p3.y - p0.y);
-            if (dot1 < -0.50 && dot2 < -0.50 && d02 <= 22 && d13 <= 22 && d03 >= 5 && d03 <= 65) {
+            if (dot1 < -0.50 && dot2 < -0.50 && d02 <= 4.5 && d13 <= 4.5 && d03 >= 5 && d03 <= 65) {
               rawPairs.push(i);
-              i += 3; // leave at least 1 intact pair between removed pairs
+              i += 7; // leave at least 3 intact pairs between removed pairs
             }
           }
         }
