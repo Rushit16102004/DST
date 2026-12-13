@@ -428,7 +428,7 @@
     state.panX = (px - cx) - (px - cx - state.panX) * ratio;
     state.panY = (py - cy) - (py - cy - state.panY) * ratio;
     state.zoom = newZoom;
-    renderPreview();
+    scheduleRender();
   }
 
   function getPaletteForBg(bgHex) {
@@ -543,6 +543,15 @@
         }
       }
     }
+  }
+
+  let renderRafId = null;
+  function scheduleRender() {
+    if (renderRafId !== null) return;
+    renderRafId = requestAnimationFrame(() => {
+      renderRafId = null;
+      renderPreview();
+    });
   }
 
   function renderPreview() {
