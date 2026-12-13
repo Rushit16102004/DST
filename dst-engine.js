@@ -410,16 +410,20 @@
           if (dAC < 5 || dAC > maxSegUnits) continue;
 
           let ok = false;
-          if (dAB < 1.5 || dBC < 1.5) {
-            ok = true;
-          } else {
+          if (dAB >= 0.1 && dBC >= 0.1) {
             const ux = (b.x - a.x) / dAB;
             const uy = (b.y - a.y) / dAB;
             const vx = (c.x - b.x) / dBC;
             const vy = (c.y - b.y) / dBC;
             const dot = ux * vx + uy * vy;
             const dev = pointToSegDist(b.x, b.y, a.x, a.y, c.x, c.y);
-            if (dot >= minCos && dev <= maxDevUnits) ok = true;
+            if ((dAB < 1.5 || dBC < 1.5) && dot >= 0) {
+              ok = true;
+            } else if (dot >= minCos && dev <= maxDevUnits) {
+              ok = true;
+            }
+          } else {
+            ok = true;
           }
           if (ok) {
             raw.push(i);
