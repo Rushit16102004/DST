@@ -362,56 +362,91 @@
     const removedStitches = [];
 
     function runCollinearPass(maxSegUnits, maxDevUnits, minCos, passName, ignoreQuota) {
+      // Collect non-overlapping candidates per RUN block, ordered evenly across each block
+      const blockCands = [];
       for (const blk of blocks) {
-        if (dropped >= targetDrop) break;
         if (blk.type !== 'RUN' || blk.pts.length < blk.safeStart + 6) continue;
         if (!ignoreQuota && blk.dropped >= blk.quota) continue;
 
         const pts = blk.pts;
         const startIdx = Math.min(blk.safeStart, pts.length - 3);
-        const kept = pts.slice(0, startIdx);
-        let i = startIdx;
+        const endIdx = pts.length - 3;
+        const raw = [];
 
-        while (i < pts.length - 3) {
-          if (dropped >= targetDrop || (!ignoreQuota && blk.dropped >= blk.quota)) {
-            kept.push(pts[i++]);
-            continue;
-          }
-          const a = kept[kept.length - 1];
+        for (let i = startIdx; i < endIdx; i++) {
+          const a = pts[i - 1];
           const b = pts[i];
           const c = pts[i + 1];
-
           const dAC = Math.hypot(c.x - a.x, c.y - a.y);
           const dAB = Math.hypot(b.x - a.x, b.y - a.y);
           const dBC = Math.hypot(c.x - b.x, c.y - b.y);
+          if (dAC < 5 || dAC > maxSegUnits) continue;
 
-          if (dAC >= 5 && dAC <= maxSegUnits) {
-            if (dAB < 1.5 || dBC < 1.5) {
-              removedStitches.push({ x: b.x, y: b.y, prevX: a.x, prevY: a.y, nextX: c.x, nextY: c.y, pass: passName });
-              dropped++;
-              blk.dropped++;
-              i++;
-              continue;
-            }
+          let ok = false;
+          if (dAB < 1.5 || dBC < 1.5) {
+            ok = true;
+          } else {
             const ux = (b.x - a.x) / dAB;
             const uy = (b.y - a.y) / dAB;
             const vx = (c.x - b.x) / dBC;
             const vy = (c.y - b.y) / dBC;
             const dot = ux * vx + uy * vy;
             const dev = pointToSegDist(b.x, b.y, a.x, a.y, c.x, c.y);
-            if (dot >= minCos && dev <= maxDevUnits) {
-              removedStitches.push({ x: b.x, y: b.y, prevX: a.x, prevY: a.y, nextX: c.x, nextY: c.y, pass: passName });
-              dropped++;
-              blk.dropped++;
-              i++;
-              continue;
-            }
+            if (dot >= minCos && dev <= maxDevUnits) ok = true;
           }
-          kept.push(b);
-          i++;
+          if (ok) {
+            raw.push(i);
+            i++; // skip adjacent stitch so two neighbours are never both removed
+          }
         }
-        while (i < pts.length) kept.push(pts[i++]);
-        blk.pts = kept;
+
+        if (raw.length === 0) continue;
+        // Reorder candidates evenly across the block (binary-subdivision / low-discrepancy order)
+        const ordered = [];
+        const queue = [[0, raw.length - 1]];
+        while (queue.length > 0) {
+          const [lo, hi] = queue.shift();
+          if (lo > hi) continue;
+          const mid = (lo + hi) >> 1;
+          ordered.push(raw[mid]);
+          if (lo <= mid - 1) queue.push([lo, mid - 1]);
+          if (mid + 1 <= hi) queue.push([mid + 1, hi]);
+        }
+        blockCands.push({ blk, ordered, cursor: 0, dropSet: new Set() });
+      }
+
+      // Breadth-first rounds: 1 stitch per block per round so all leaves/flowers share load evenly
+      let progress = true;
+      while (dropped < targetDrop && progress) {
+        progress = false;
+        for (const entry of blockCands) {
+          if (dropped >= targetDrop) break;
+          const { blk, ordered } = entry;
+          if (!ignoreQuota && blk.dropped >= blk.quota) continue;
+          if (entry.cursor >= ordered.length) continue;
+
+          const idx = ordered[entry.cursor++];
+          const pts = blk.pts;
+          const a = pts[idx - 1];
+          const b = pts[idx];
+          const c = pts[idx + 1];
+          entry.dropSet.add(idx);
+          removedStitches.push({ x: b.x, y: b.y, prevX: a.x, prevY: a.y, nextX: c.x, nextY: c.y, pass: passName });
+          dropped++;
+          blk.dropped++;
+          progress = true;
+        }
+      }
+
+      // Apply removals per block
+      for (const entry of blockCands) {
+        if (entry.dropSet.size === 0) continue;
+        const pts = entry.blk.pts;
+        const kept = [];
+        for (let i = 0; i < pts.length; i++) {
+          if (!entry.dropSet.has(i)) kept.push(pts[i]);
+        }
+        entry.blk.pts = kept;
       }
     }
 
