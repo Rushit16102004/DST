@@ -453,70 +453,85 @@
     // Pass 1: Straight running stitches
     runCollinearPass(58, 2.5, 0.94, 'straight', false);
 
-    // Pass 2: Satin zig-zag widening (stride 8/6/5, max 20% loss per satin block)
+    // Pass 2: Satin zig-zag widening (breadth-first across all blocks, evenly spaced within each block)
     if (dropped < targetDrop) {
-      const satinStride = pct >= 22 ? 5 : pct >= 14 ? 6 : 8;
+      const satinQueue = [];
       for (const blk of blocks) {
-        if (dropped >= targetDrop) break;
         if (blk.type !== 'RUN' || blk.pts.length < blk.safeStart + 9) continue;
         if (blk.dropped >= blk.quota) continue;
 
-        const maxSatinDrop = Math.floor(blk.origLen * 0.20);
         const pts = blk.pts;
         const startIdx = Math.min(blk.safeStart, pts.length - 5);
-        const kept = pts.slice(0, startIdx);
-        let cycle = 0;
-        let i = startIdx;
-
-        while (i < pts.length - 5) {
-          if (dropped >= targetDrop || blk.dropped >= blk.quota || blk.dropped + 2 > maxSatinDrop) {
-            kept.push(pts[i++]);
-            continue;
-          }
-          const p0 = kept[kept.length - 1];
-          const p1 = pts[i];
-          const p2 = pts[i + 1];
-          const p3 = pts[i + 2];
-
+        const rawPairs = [];
+        for (let i = startIdx; i < pts.length - 5; i++) {
+          const p0 = pts[i - 1], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2];
           const v01x = p1.x - p0.x, v01y = p1.y - p0.y;
           const v12x = p2.x - p1.x, v12y = p2.y - p1.y;
           const v23x = p3.x - p2.x, v23y = p3.y - p2.y;
-          const l01 = Math.hypot(v01x, v01y);
-          const l12 = Math.hypot(v12x, v12y);
-          const l23 = Math.hypot(v23x, v23y);
-
+          const l01 = Math.hypot(v01x, v01y), l12 = Math.hypot(v12x, v12y), l23 = Math.hypot(v23x, v23y);
           if (l01 >= 10 && l12 >= 10 && l23 >= 10) {
             const dot1 = (v01x * v12x + v01y * v12y) / (l01 * l12);
             const dot2 = (v12x * v23x + v12y * v23y) / (l12 * l23);
             const d02 = Math.hypot(p2.x - p0.x, p2.y - p0.y);
             const d13 = Math.hypot(p3.x - p1.x, p3.y - p1.y);
             const d03 = Math.hypot(p3.x - p0.x, p3.y - p0.y);
-
             if (dot1 < -0.50 && dot2 < -0.50 && d02 <= 22 && d13 <= 22 && d03 >= 5 && d03 <= 65) {
-              cycle++;
-              if (cycle % satinStride === 0) {
-                removedStitches.push({ x: p1.x, y: p1.y, prevX: p0.x, prevY: p0.y, nextX: p2.x, nextY: p2.y, pass: 'satin' });
-                removedStitches.push({ x: p2.x, y: p2.y, prevX: p1.x, prevY: p1.y, nextX: p3.x, nextY: p3.y, pass: 'satin' });
-                dropped += 2;
-                blk.dropped += 2;
-                i += 2;
-                continue;
-              }
+              rawPairs.push(i);
+              i += 3; // leave at least 1 intact pair between removed pairs
             }
           }
-          kept.push(p1);
-          i++;
         }
-        while (i < pts.length) kept.push(pts[i++]);
-        blk.pts = kept;
+        if (rawPairs.length === 0) continue;
+        const ordered = [];
+        const q = [[0, rawPairs.length - 1]];
+        while (q.length > 0) {
+          const [lo, hi] = q.shift();
+          if (lo > hi) continue;
+          const mid = (lo + hi) >> 1;
+          ordered.push(rawPairs[mid]);
+          if (lo <= mid - 1) q.push([lo, mid - 1]);
+          if (mid + 1 <= hi) q.push([mid + 1, hi]);
+        }
+        satinQueue.push({ blk, ordered, cursor: 0, maxSatinDrop: Math.floor(blk.origLen * 0.20), dropSet: new Set() });
+      }
+
+      let progress = true;
+      while (dropped < targetDrop && progress) {
+        progress = false;
+        for (const sq of satinQueue) {
+          if (dropped >= targetDrop) break;
+          const { blk, ordered } = sq;
+          if (blk.dropped >= blk.quota || blk.dropped + 2 > sq.maxSatinDrop) continue;
+          if (sq.cursor >= ordered.length) continue;
+
+          const i = ordered[sq.cursor++];
+          const pts = blk.pts;
+          const p0 = pts[i - 1], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2];
+          sq.dropSet.add(i);
+          sq.dropSet.add(i + 1);
+          removedStitches.push({ x: p1.x, y: p1.y, prevX: p0.x, prevY: p0.y, nextX: p2.x, nextY: p2.y, pass: 'satin' });
+          removedStitches.push({ x: p2.x, y: p2.y, prevX: p1.x, prevY: p1.y, nextX: p3.x, nextY: p3.y, pass: 'satin' });
+          dropped += 2;
+          blk.dropped += 2;
+          progress = true;
+        }
+      }
+
+      for (const sq of satinQueue) {
+        if (sq.dropSet.size === 0) continue;
+        const pts = sq.blk.pts;
+        const kept = [];
+        for (let i = 0; i < pts.length; i++) {
+          if (!sq.dropSet.has(i)) kept.push(pts[i]);
+        }
+        sq.blk.pts = kept;
       }
     }
 
-    // Pass 2B: Tatami 2-row interior skipping (preserves both end stitches of every row!)
+    // Pass 2B: Tatami 2-row interior skipping (breadth-first across all blocks, evenly spaced)
     if (dropped < targetDrop) {
-      const rowStride = pct >= 22 ? 3 : pct >= 12 ? 4 : 6;
+      const tatamiQueue = [];
       for (const blk of blocks) {
-        if (dropped >= targetDrop) break;
         if (blk.type !== 'RUN' || blk.pts.length < blk.safeStart + 14) continue;
         if (blk.dropped >= blk.quota) continue;
 
@@ -535,48 +550,66 @@
         rowStarts.push(pts.length - 3);
         if (rowStarts.length < 6) continue;
 
-        const skipMask = new Uint8Array(pts.length);
-        let pairCount = 0;
+        const rawGroups = [];
         for (let r = 1; r + 2 < rowStarts.length - 1; r += 2) {
-          if (dropped >= targetDrop || blk.dropped >= blk.quota) break;
-          const sA = rowStarts[r];
-          const sB = rowStarts[r + 2];
-          const mid = rowStarts[r + 1];
-          // Handle rows with < 3 stitches safely; keep both end stitches of each row
+          const sA = rowStarts[r], mid = rowStarts[r + 1], sB = rowStarts[r + 2];
           if (mid - sA < 3 || sB - mid < 3 || sB - sA > 28) continue;
+          rawGroups.push([sA, mid, sB]);
+        }
+        if (rawGroups.length === 0) continue;
 
-          pairCount++;
-          if (pairCount % rowStride === 0) {
-            // Remove interior stitches of row r (sA+1 .. mid-2) and row r+1 (mid+1 .. sB-2)
-            for (const [rs, re] of [[sA, mid], [mid, sB]]) {
-              for (let k = rs + 1; k < re - 1; k++) {
-                if (dropped >= targetDrop || blk.dropped >= blk.quota) break;
-                if (!skipMask[k] && Math.hypot(pts[k + 1].x - pts[k - 1].x, pts[k + 1].y - pts[k - 1].y) <= 65) {
-                  skipMask[k] = 1;
-                  removedStitches.push({
-                    x: pts[k].x,
-                    y: pts[k].y,
-                    prevX: pts[k - 1].x,
-                    prevY: pts[k - 1].y,
-                    nextX: pts[k + 1].x,
-                    nextY: pts[k + 1].y,
-                    pass: 'tatami',
-                  });
-                  dropped++;
-                  blk.dropped++;
-                }
+        const ordered = [];
+        const q = [[0, rawGroups.length - 1]];
+        while (q.length > 0) {
+          const [lo, hi] = q.shift();
+          if (lo > hi) continue;
+          const m = (lo + hi) >> 1;
+          ordered.push(rawGroups[m]);
+          if (lo <= m - 1) q.push([lo, m - 1]);
+          if (m + 1 <= hi) q.push([m + 1, hi]);
+        }
+        tatamiQueue.push({ blk, ordered, cursor: 0, skipMask: new Uint8Array(pts.length), changed: false });
+      }
+
+      let progress = true;
+      while (dropped < targetDrop && progress) {
+        progress = false;
+        for (const tq of tatamiQueue) {
+          if (dropped >= targetDrop) break;
+          const { blk, ordered, skipMask } = tq;
+          if (blk.dropped >= blk.quota || tq.cursor >= ordered.length) continue;
+
+          const [sA, mid, sB] = ordered[tq.cursor++];
+          const pts = blk.pts;
+          for (const [rs, re] of [[sA, mid], [mid, sB]]) {
+            for (let k = rs + 1; k < re - 1; k++) {
+              if (dropped >= targetDrop || blk.dropped >= blk.quota) break;
+              if (!skipMask[k] && Math.hypot(pts[k + 1].x - pts[k - 1].x, pts[k + 1].y - pts[k - 1].y) <= 65) {
+                skipMask[k] = 1;
+                removedStitches.push({
+                  x: pts[k].x, y: pts[k].y,
+                  prevX: pts[k - 1].x, prevY: pts[k - 1].y,
+                  nextX: pts[k + 1].x, nextY: pts[k + 1].y,
+                  pass: 'tatami',
+                });
+                dropped++;
+                blk.dropped++;
+                tq.changed = true;
+                progress = true;
               }
             }
           }
         }
+      }
 
-        if (pairCount > 0) {
-          const kept = [];
-          for (let i = 0; i < pts.length; i++) {
-            if (!skipMask[i]) kept.push(pts[i]);
-          }
-          blk.pts = kept;
+      for (const tq of tatamiQueue) {
+        if (!tq.changed) continue;
+        const pts = tq.blk.pts;
+        const kept = [];
+        for (let i = 0; i < pts.length; i++) {
+          if (!tq.skipMask[i]) kept.push(pts[i]);
         }
+        tq.blk.pts = kept;
       }
     }
 
