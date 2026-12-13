@@ -356,7 +356,33 @@
         blk.quota = blk.fullQuota;
         blk.dropped = 0;
         blk.safeStart = detectSafeStart(blk.pts);
+
+        // Compute bounding box for repeated motif matching
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const p of blk.pts) {
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
+        }
+        blk.w = maxX - minX;
+        blk.h = maxY - minY;
       }
+    }
+
+    // Repeated Motif Matching: group RUN blocks with identical stitch count and matching size (±3 units = 0.3 mm)
+    // so every copy of the same leaf/flower gets the exact same quota.
+    const motifGroups = new Map();
+    for (const blk of blocks) {
+      if (blk.type !== 'RUN' || blk.origLen < 12) continue;
+      const key = `${blk.origLen}_${Math.round(blk.w / 3)}_${Math.round(blk.h / 3)}`;
+      if (!motifGroups.has(key)) motifGroups.set(key, []);
+      motifGroups.get(key).push(blk);
+    }
+    for (const group of motifGroups.values()) {
+      if (group.length < 2) continue;
+      const sharedQuota = Math.round(group.reduce((s, b) => s + b.fullQuota, 0) / group.length);
+      for (const blk of group) blk.fullQuota = sharedQuota;
     }
 
     let dropped = 0;
