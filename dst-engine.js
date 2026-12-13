@@ -323,7 +323,7 @@
     }
 
     const origStitches = parsed.stats.stitches;
-    const targetDrop = Math.round((origStitches * pct) / 100);
+    let targetDrop = Math.round((origStitches * pct) / 100);
     if (targetDrop <= 0) {
       const rawBytes = encodeDst(parsed.records, parsed.label);
       return { bytes: rawBytes, parsed: decodeDst(rawBytes), achievedPct: 0, removedStitches: [] };
@@ -352,7 +352,8 @@
     for (const blk of blocks) {
       if (blk.type === 'RUN') {
         blk.origLen = blk.pts.length;
-        blk.quota = Math.ceil((targetDrop * blk.pts.length) / Math.max(1, totalRunStitches));
+        blk.fullQuota = Math.ceil((targetDrop * blk.pts.length) / Math.max(1, totalRunStitches));
+        blk.quota = blk.fullQuota;
         blk.dropped = 0;
         blk.safeStart = detectSafeStart(blk.pts);
       }
@@ -450,8 +451,17 @@
       }
     }
 
-    // Pass 1: Straight running stitches
-    runCollinearPass(58, 2.5, 0.94, 'straight', false);
+    const finalTargetDrop = targetDrop;
+    for (let stage = 1; stage <= 3; stage++) {
+      targetDrop = stage === 3 ? finalTargetDrop : Math.round((finalTargetDrop * stage) / 3);
+      for (const blk of blocks) {
+        if (blk.type === 'RUN') blk.quota = Math.round((blk.fullQuota * stage) / 3);
+      }
+
+      // Pass 1: Straight running stitches
+      if (dropped < targetDrop) {
+        runCollinearPass(58, 2.5, 0.94, 'straight', false);
+      }
 
     // Pass 2: Satin zig-zag widening (breadth-first across all blocks, evenly spaced within each block)
     if (dropped < targetDrop) {
@@ -613,11 +623,13 @@
       }
     }
 
-    // Pass 3: Slightly broader running-stitch merge respecting quotas
-    if (dropped < targetDrop) {
-      runCollinearPass(65, 3.8, 0.86, 'straight', false);
+      // Pass 3: Slightly broader running-stitch merge respecting quotas
+      if (dropped < targetDrop) {
+        runCollinearPass(65, 3.8, 0.86, 'straight', false);
+      }
     }
 
+    targetDrop = finalTargetDrop;
     // Pass 4: Final fallback pass (may ignore per-block quotas to reach remaining target)
     if (dropped < targetDrop) {
       runCollinearPass(65, 4.2, 0.80, 'curve', true);
